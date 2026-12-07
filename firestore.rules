@@ -1,0 +1,16 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Each signed-in user can access only their own saved-app documents.
+    match /users/{userId}/savedApps/{appId} {
+      function isOwner() {
+        return request.auth != null && request.auth.uid == userId;
+      }
+
+      allow read, delete: if isOwner();
+      allow create, update: if isOwner()
+        && request.resource.data.keys().hasOnly(['appId', 'savedAt'])
+        && request.resource.data.appId == appId;
+    }
+  }
+}

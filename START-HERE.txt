@@ -1,0 +1,45 @@
+APPVERSE AI v3.5 — QUICK START (WINDOWS)
+
+1. Extract this ZIP into a NEW folder.
+2. Open the extracted AppVerse-AI-v3.5-Launch-Ready folder in VS Code (the folder with the root package.json).
+3. This ZIP already includes client/.env with the AppVerse AI Firebase Web config you supplied. Do not copy an older .env over it.
+4. In VS Code Terminal run: npm install
+5. Run: npm test
+6. Run: npm run dev
+7. Open: http://localhost:5173
+
+FIREBASE / GOOGLE SIGN-IN
+- The included client/.env is prefilled for Firebase project appverse-ai-4581b.
+- Google and Email/Password providers must remain enabled in Firebase Authentication.
+- Make sure localhost is listed in Firebase Authentication -> Settings -> Authorized domains.
+- If Google shows auth/api-key-not-valid, run: npm run firebase:check
+- The diagnostic checks the exact key in client/.env without printing the full key and does not create an account.
+- Do not commit client/.env. It is already covered by .gitignore. Set the VITE_FIREBASE_* values as Vercel environment variables when deploying.
+
+INSTALL APP PROMPT
+- On a first eligible visit, AppVerse AI shows a prompt with “Install App” and “Not now”.
+- “Not now” hides the prompt for seven days. The top Install App button stays visible.
+- “Install App” opens the browser's native install prompt when available; otherwise it shows the correct manual steps for the current device.
+- This installs the PWA/web app. It is not a native APK. A signed Android APK/AAB is a separate packaging task.
+- Public installation requires HTTPS and browser support. On iPhone/iPad, use Safari Share -> Add to Home Screen.
+
+SAVED APPS / FIRESTORE
+- The saved list starts empty. Bookmark apps in Discover to add them.
+- Create the Firestore database in Firebase Console and publish the project firestore.rules.
+- Sign in with the same Firebase account on another device; bookmarks sync in real time after Firestore is configured.
+
+AI ASSISTANT
+- The local catalog assistant works without a paid AI key.
+- The microphone uses browser speech recognition; grant microphone permission where supported.
+
+TESTS AND BUILD
+- npm test runs the automated Node test suite.
+- npm run build creates the frontend production bundle in client/dist.
+- npm run firebase:check performs a non-mutating Firebase API-key diagnostic.
+
+DEPLOYMENT
+- Push source to GitHub (client/.env is git-ignored).
+- For Vercel, use Root Directory: client, Build Command: npm run build, Output Directory: dist.
+- Add VITE_FIREBASE_API_KEY, VITE_FIREBASE_AUTH_DOMAIN, VITE_FIREBASE_PROJECT_ID and VITE_FIREBASE_APP_ID in Vercel Project Settings -> Environment Variables.
+- Add your deployed Vercel domain to Firebase Authentication -> Settings -> Authorized domains, then redeploy.
+- Deploy Express API separately if using server-backed endpoints; set VITE_API_URL to its public HTTPS URL.

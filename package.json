@@ -1,0 +1,26 @@
+{
+  "name": "appverse-ai-launch-ready",
+  "version": "3.5.0",
+  "private": true,
+  "description": "AppVerse AI - full-stack application discovery marketplace with catalog RAG assistant and developer studio",
+  "workspaces": [
+    "client",
+    "server"
+  ],
+  "engines": {
+    "node": ">=20.11.0"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n API,WEB -c blue,green \"npm run dev --workspace server\" \"npm run dev --workspace client\"",
+    "dev:web": "npm run dev --workspace client",
+    "dev:api": "npm run dev --workspace server",
+    "build": "npm run build --workspace client",
+    "preview": "npm run preview --workspace client",
+    "start": "npm run start --workspace server",
+    "test": "node --test server/test/*.test.js client/test/*.test.js",
+    "firebase:check": "node ./scripts/verify-firebase.mjs"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
