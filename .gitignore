@@ -14,3 +14,12 @@ __pycache__/
 .DS_Store
 Thumbs.db
 npm-debug.log*
+server/secrets/
+**/firebase-admin*.json
+**/serviceAccountKey*.json
+# Local build/test artifacts
+*.log
+coverage/
+.pytest_cache/
+
+!**/.env.example

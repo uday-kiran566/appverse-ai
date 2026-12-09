@@ -1,15 +1,30 @@
+﻿const path = require('node:path');
+require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const mysql = require('mysql2/promise');
 const crypto = require('crypto');
 const { catalog, filterCatalog, retrieveCatalog, localChatReply, localListingDraft } = require('./catalog');
+const { getFirebaseAdminAuth, isFirebaseAdminConfigured } = require('./config/firebaseAdmin');
+const { createRequireFirebaseAuth } = require('./middleware/requireFirebaseAuth');
+const { createIdentityRouter } = require('./routes/identityRoutes');
+const { syncFirebaseIdentity } = require('./services/identityService');
+const { createMarketplaceRouter } = require('./routes/marketplaceRoutes');
 
 const app = express();
+app.disable('x-powered-by');
 const PORT = Number(process.env.PORT || 5000);
 const allowedOrigins = (process.env.CLIENT_ORIGIN || 'http://localhost:5173').split(',').map(value => value.trim());
 app.use(cors({ origin: (origin, callback) => !origin || allowedOrigins.includes(origin) ? callback(null, true) : callback(new Error('Origin is not allowed by AppVerse API CORS policy.')) }));
 app.use(express.json({ limit: '1mb' }));
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), geolocation=(), microphone=(self)');
+  next();
+});
 
 
 
@@ -18,12 +33,22 @@ let databaseReady = false;
 let runtimeApps = [...catalog];
 let runtimeReviews = [];
 
+const requireFirebaseAuth = createRequireFirebaseAuth({
+  getFirebaseAuth: getFirebaseAdminAuth,
+  getPool: () => pool,
+  syncIdentity: syncFirebaseIdentity
+});
+
+// Protected identity, role and admin/developer foundation APIs.
+app.use('/api/v1', createIdentityRouter({ requireFirebaseAuth, getPool: () => pool }));
+app.use('/api/v1', createMarketplaceRouter({ requireFirebaseAuth, getPool: () => pool, askAI: askPythonService }));
+
 function mapDbApp(row) {
   return {
     id: String(row.public_id || row.id), name: row.name,
     developer: row.developer_name || 'Independent developer', category: row.category_name || 'Productivity',
     description: row.description, rating: Number(row.rating || 0), downloads: Number(row.download_count || 0).toLocaleString('en-US'),
-    price: row.price_type || 'Free', badge: row.badge || '', icon: row.icon_text || '✦', color: row.icon_color || 'lavender',
+    price: row.price_type || 'Free', badge: row.badge || '', icon: row.icon_text || 'âœ¦', color: row.icon_color || 'lavender',
     tags: row.tags ? String(row.tags).split(',').filter(Boolean) : [], platform: row.platforms || 'Web'
   };
 }
@@ -78,19 +103,62 @@ async function askPythonService(path, body) {
   const base = process.env.AI_SERVICE_URL;
   if (!base) return null;
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8000);
+  const timeout = setTimeout(() => controller.abort(), 50000);
   try {
     const response = await fetch(`${base.replace(/\/$/, '')}${path}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: controller.signal
     });
-    if (!response.ok) throw new Error(`Python AI service returned ${response.status}`);
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      throw new Error(`Python AI service returned ${response.status}: ${detail.slice(0, 300)}`);
+    }
     return await response.json();
   } finally { clearTimeout(timeout); }
 }
 
+// Small in-memory throttle for public AI endpoints. Use a shared store (e.g. Redis)
+// when running multiple API instances; this guard keeps a single instance from abuse.
+const aiRateBuckets = new Map();
+let aiRateCleanupCounter = 0;
+const AI_RATE_BUCKET_MAX = 10_000;
+
+function limitAiRequests(maxRequests = 20, windowMs = 60_000) {
+  return (req, res, next) => {
+    const now = Date.now();
+    const key = String(req.ip || req.socket.remoteAddress || 'unknown');
+
+    // Periodically remove expired entries so old IPs do not accumulate indefinitely.
+    aiRateCleanupCounter += 1;
+    if (aiRateCleanupCounter % 100 === 0) {
+      for (const [bucketKey, bucket] of aiRateBuckets) {
+        if (bucket.resetAt <= now) aiRateBuckets.delete(bucketKey);
+      }
+    }
+
+    const current = aiRateBuckets.get(key);
+    if (!current || current.resetAt <= now) {
+      // Keep memory bounded if many unique IPs reach this instance.
+      if (aiRateBuckets.size >= AI_RATE_BUCKET_MAX) {
+        const oldestKey = aiRateBuckets.keys().next().value;
+        if (oldestKey !== undefined) aiRateBuckets.delete(oldestKey);
+      }
+
+      aiRateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+      return next();
+    }
+
+    if (current.count >= maxRequests) {
+      res.setHeader('Retry-After', String(Math.max(1, Math.ceil((current.resetAt - now) / 1000))));
+      return res.status(429).json({ error: 'AI request limit reached for this minute. Please try again shortly.', code: 'AI_RATE_LIMITED' });
+    }
+
+    current.count += 1;
+    return next();
+  };
+}
 
 app.get('/api/health', async (_req, res) => {
-  res.json({ status: 'ok', service: 'appverse-api', database: databaseReady ? 'mysql' : 'demo', ai_service: process.env.AI_SERVICE_URL ? 'configured' : 'local-fallback', timestamp: new Date().toISOString() });
+  res.json({ status: 'ok', service: 'appverse-api', database: databaseReady ? 'mysql' : 'demo', identity: isFirebaseAdminConfigured() ? 'configured' : 'admin-credentials-required', ai_service: process.env.AI_SERVICE_URL ? 'configured' : 'local-fallback', timestamp: new Date().toISOString() });
 });
 
 app.get('/api/apps', async (req, res) => {
@@ -113,68 +181,40 @@ app.get('/api/apps/:id', async (req, res) => {
   } catch (error) { res.status(500).json({ error: 'Could not load this application.' }); }
 });
 
-app.post('/api/apps', async (req, res) => {
-  const input = req.body || {};
-  const name = String(input.name || '').trim();
-  const developer = String(input.developer || '').trim();
-  const category = String(input.category || '').trim();
-  const description = String(input.description || '').trim();
-  const price = String(input.price || 'Free');
-  const allowedCategories = ['Productivity', 'Games', 'Design', 'Developer tools', 'Education', 'Finance', 'Music', 'Travel'];
-  const allowedPrices = ['Free', 'Freemium', 'Paid', 'Subscription'];
-  if (!name || !developer || !allowedCategories.includes(category) || description.length < 20 || !allowedPrices.includes(price)) {
-    return res.status(400).json({ error: 'Provide a valid name, developer, category, pricing model and a description of at least 20 characters.' });
-  }
-  const appRecord = { id: `local-${crypto.randomUUID()}`, name: name.slice(0, 60), developer: developer.slice(0, 60), category, description: description.slice(0, 240), rating: 0, downloads: 'New', price, badge: 'New listing', icon: '✦', color: 'lavender', tags: [category, 'New release'], platform: 'Web' };
-  try {
-    if (databaseReady) {
-      const [categoryRows] = await pool.query('SELECT id FROM categories WHERE name = ? LIMIT 1', [category]);
-      let categoryId = categoryRows[0]?.id;
-      if (!categoryId) {
-        const [inserted] = await pool.query('INSERT INTO categories (name, slug) VALUES (?, ?)', [category, category.toLowerCase().replace(/[^a-z0-9]+/g, '-')]);
-        categoryId = inserted.insertId;
-      }
-      const [developerRows] = await pool.query('SELECT id FROM developers WHERE display_name = ? LIMIT 1', [developer]);
-      let developerId = developerRows[0]?.id;
-      if (!developerId) {
-        const [inserted] = await pool.query('INSERT INTO developers (display_name) VALUES (?)', [developer]);
-        developerId = inserted.insertId;
-      }
-      const publicId = `app-${crypto.randomUUID()}`;
-      const [inserted] = await pool.query(
-        'INSERT INTO applications (public_id, name, description, category_id, developer_id, price_type, status, icon_text, icon_color, tags, platforms) VALUES (?, ?, ?, ?, ?, ?, \'published\', ?, ?, ?, ?)',
-        [publicId, appRecord.name, appRecord.description, categoryId, developerId, price, appRecord.icon, appRecord.color, appRecord.tags.join(','), 'Web']
-      );
-      appRecord.id = publicId;
-      appRecord.databaseId = inserted.insertId;
-    }
-    runtimeApps = [appRecord, ...runtimeApps.filter(item => item.id !== appRecord.id)];
-    res.status(201).json({ app: appRecord });
-  } catch (error) {
-    console.error('[POST /api/apps]', error.message);
-    res.status(500).json({ error: 'Could not publish this listing. Check the database schema and connection.' });
-  }
-});
+app.post('/api/apps', (_req, res) => res.status(410).json({ error: 'Public publishing is disabled. Sign in with a Developer account and use POST /api/v1/apps.', code: 'USE_AUTHENTICATED_PUBLISHING' }));
 
-app.post('/api/ai/chat', async (req, res) => {
+app.post('/api/ai/chat', limitAiRequests(20), async (req, res) => {
   const message = String(req.body?.message || '').trim();
   if (!message || message.length > 1000) return res.status(400).json({ error: 'Enter a message between 1 and 1,000 characters.' });
   try {
-    const result = await askPythonService('/chat', { message });
+    const appsForContext = await getApps().catch(() => runtimeApps);
+    let knowledgeDocuments = [];
+    if (databaseReady) {
+      try {
+        const [documents] = await pool.query('SELECT id, source_ref, chunk_text, metadata FROM rag_documents ORDER BY indexed_at DESC LIMIT 100');
+        knowledgeDocuments = documents.map((document) => {
+          let metadata = {}; try { metadata = typeof document.metadata === 'string' ? JSON.parse(document.metadata) : (document.metadata || {}); } catch {}
+          return { id: String(document.id), title: String(metadata.title || document.source_ref || 'AppVerse knowledge'), text: document.chunk_text };
+        });
+      } catch (error) { console.warn('[AppVerse RAG] MySQL knowledge retrieval unavailable:', error.message); }
+    }
+    const result = await askPythonService('/chat', { message, history: Array.isArray(req.body?.history) ? req.body.history.slice(-12) : [], apps: appsForContext, documents: knowledgeDocuments });
     if (result?.reply) return res.json(result);
   } catch (error) { console.warn('[AppVerse] Python AI service unavailable; using local RAG:', error.message); }
   const apps = await getApps().catch(() => runtimeApps);
   return res.json(localChatReply(message, apps));
 });
 
-app.post('/api/ai/recommend', async (req, res) => {
+app.post('/api/ai/recommend', limitAiRequests(30), async (req, res) => {
   const message = String(req.body?.message || '').trim();
-  if (!message) return res.status(400).json({ error: 'Describe what you need.' });
+  if (!message || message.length > 1000) {
+    return res.status(400).json({ error: 'Describe what you need in 1 to 1,000 characters.' });
+  }
   const apps = await getApps().catch(() => runtimeApps);
   res.json({ recommendations: retrieveCatalog(message, apps, 5), strategy: 'catalog-retrieval-and-relevance-ranking' });
 });
 
-app.post('/api/ai/listing', async (req, res) => {
+app.post('/api/ai/listing', limitAiRequests(12), async (req, res) => {
   const input = req.body || {};
   if (!String(input.name || '').trim() || String(input.idea || '').trim().length < 8) return res.status(400).json({ error: 'Provide an application name and a short product description.' });
   try {
@@ -184,19 +224,7 @@ app.post('/api/ai/listing', async (req, res) => {
   res.json(localListingDraft(input));
 });
 
-app.post('/api/apps/:id/reviews', async (req, res) => {
-  const rating = Number(req.body?.rating);
-  const comment = String(req.body?.comment || '').trim();
-  if (!Number.isInteger(rating) || rating < 1 || rating > 5 || comment.length < 5) return res.status(400).json({ error: 'Provide a rating from 1 to 5 and a comment of at least five characters.' });
-  try {
-    if (databaseReady) {
-      const [rows] = await pool.query('SELECT id FROM applications WHERE public_id = ? LIMIT 1', [req.params.id]);
-      if (!rows[0]) return res.status(404).json({ error: 'Application not found.' });
-      await pool.query('INSERT INTO reviews (application_id, reviewer_name, rating, comment, status) VALUES (?, ?, ?, ?, \'published\')', [rows[0].id, 'AppVerse demo reviewer', rating, comment]);
-    } else runtimeReviews.push({ appId: req.params.id, rating, comment });
-    res.status(201).json({ ok: true, review: { rating, comment } });
-  } catch (error) { res.status(500).json({ error: 'Could not save this review.' }); }
-});
+app.post('/api/apps/:id/reviews', (_req, res) => res.status(410).json({ error: 'Sign in to review an app. Use POST /api/v1/apps/:appId/reviews.', code: 'AUTHENTICATION_REQUIRED' }));
 
 app.use((error, _req, res, _next) => {
   console.error('[AppVerse API error]', error.message);
@@ -210,3 +238,4 @@ if (require.main === module) {
 }
 
 module.exports = { app, catalog, retrieveCatalog, localChatReply, localListingDraft, filterCatalog };
+

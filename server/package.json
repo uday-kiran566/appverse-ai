@@ -1,6 +1,6 @@
 {
   "name": "appverse-api",
-  "version": "3.1.0",
+  "version": "4.0.1",
   "private": true,
   "main": "src/index.js",
   "scripts": {
@@ -11,6 +11,12 @@
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "firebase-admin": "^14.5.1",
+    "multer": "^2.5.0",
     "mysql2": "^3.12.0"
+  },
+  "description": "AppVerse AI v4 REST API with Firebase ID token verification, MySQL marketplace, RBAC, developer publishing, version updates and admin moderation.",
+  "engines": {
+    "node": ">=22.0.0"
   }
 }

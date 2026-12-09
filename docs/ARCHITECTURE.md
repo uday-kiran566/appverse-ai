@@ -1,58 +1,82 @@
-# AppVerse AI architecture — v3.5
+# AppVerse AI v4.0.1 architecture
 
 ```text
-Browser / PWA (React 18 + Vite)
+Browser / PWA
+  ├── React + Vite marketplace
+  │    ├── Discover / search / categories / app detail
+  │    ├── Saved apps / reviews / ratings / updates
+  │    ├── Developer access request + Developer Console
+  │    ├── Admin Console
+  │    ├── Gemini assistant chat + browser mic input
+  │    └── PWA install offer / service worker / manifest
+  │
   ├── Firebase Authentication
-  │     ├── Google provider (Google Account chooser)
-  │     ├── AppVerse email/password registration and login
-  │     ├── Password-reset email
-  │     └── Browser-local persistent sign-in session
-  ├── Discover marketplace
-  ├── Saved apps (empty by default; private per-user Firestore collection + local cache)
-  ├── AI Assistant (local catalog answer immediately; optional API enrichment)
-  │     └── Browser SpeechRecognition microphone input when supported
-  ├── Developer Studio (local listing copilot; optional AI generation)
-  └── Cloud Firestore (users/{uid}/savedApps)
-        └── Real-time bookmark sync across signed-in devices
-          │
-          │ /api/* (Vite proxy in development)
-          ▼
-Express REST API (Node.js)
-  ├── Catalog/search/recommendation routes
-  ├── AI chat and listing endpoints
-  ├── Local deterministic catalog retrieval fallback
-  ├── Optional MySQL pool
-  └── Optional HTTP call to Python AI service
-          │
-          ├──────────────► MySQL 8
-          │                users, developers, categories, applications,
-          │                versions, reviews, favorites, downloads,
-          │                conversations, messages, RAG documents, audit logs
-          │
-          └──────────────► Python FastAPI AI Service
-                            ├── Intent router / agent plan
-                            ├── Catalog chunk retrieval (keyword baseline)
-                            ├── Grounded response construction
-                            └── Optional LLM generation with retrieved context
+  │    ├── Google Sign-In
+  │    ├── AppVerse email/password
+  │    └── Browser-local persistent auth state
+  │
+  └── Cloud Firestore favorites (users/{uid}/savedApps)
+         └── Per-user real-time sync when database/rules are configured
+
+          /api/* (Vite proxy locally; VITE_API_URL in production)
+                         │
+                         ▼
+Node.js + Express REST API
+  ├── Firebase Admin ID token verification
+  ├── MySQL identity synchronization + RBAC middleware
+  ├── Public marketplace search / details / reviews / versions / assets
+  ├── Developer: listing submission, releases, assets, analytics, forecasts
+  ├── User: review, download tracking, install confirmation, update center
+  ├── Admin: developer/app/release/review moderation, user/role management
+  ├── AI chat / recommendation / listing endpoints
+  └── Rate-limited calls to Python AI service
+           │                              │
+           ▼                              ▼
+       MySQL 8                      Python FastAPI
+  ├── users / roles                 ├── Gemini general chat
+  ├── developers                   ├── specialist intent routing
+  ├── applications / categories     ├── app/document RAG retrieval
+  ├── app_versions / app_assets     ├── Gemini Embedding 2 (optional semantic path)
+  ├── reviews / downloads           ├── listing copilot
+  ├── user_installed_apps            ├── review sentiment / spam signals
+  ├── app_forecasts                  └── forecast narrative
+  ├── rag_documents
+  ├── notifications
+  └── audit_logs
 ```
 
-## Engineering decisions
+## Trust boundaries
 
-- Firebase Authentication is the real identity provider. No browser-only fake Google response is presented as a real login.
-- Google account sign-in uses Firebase's Google provider; AppVerse email/password is a separate credential system. The user's Google password is never collected by AppVerse.
-- Firebase uses browser-local persistence so a signed-in user remains signed in on the same browser until explicit sign-out.
-- The saved-app list starts empty. Authenticated bookmarks are stored in `users/{uid}/savedApps` in Cloud Firestore and synchronized with real-time listeners. A per-user local cache keeps the UI responsive and provides a fallback if Firestore is unavailable. Demo-profile bookmarks remain local only.
-- The UI never relies on the AI service merely to render the assistant page.
-- The browser app creates a local catalog answer immediately. If Express/Python is available, it can replace that draft with a richer response.
-- Microphone input uses the browser Web Speech API when available. Availability and audio processing behavior depend on the browser; typed chat remains available.
-- The Express service defaults to in-memory catalog data when MySQL is not configured.
-- Python retrieval is a transparent keyword-overlap baseline. The optional language model receives retrieved app information and is instructed not to invent catalog facts.
-- Secrets live only in server-side environment files. Never expose provider keys in Vite `VITE_*` variables. Firebase web config is public client configuration, not a private server credential.
-- Demo installation actions do not execute or distribute packages. Production distribution needs verified publisher/package checks and a security process.
+- Firebase Authentication owns the user's login credentials.
+- The browser sends Firebase ID tokens to the Express API.
+- Express verifies tokens server-side using Firebase Admin and obtains user roles from MySQL.
+- Developer and admin mutations are protected by role guards and ownership checks.
+- Gemini and Firebase Admin secrets live only on server processes.
+- App/package assets are referenced by HTTPS URLs; package installation is user-confirmed on the target device.
+- Firestore rules restrict saved-app documents to the owning Firebase UID.
 
-## Production work still required
+## AI request lifecycle
 
-- Add Firebase Admin ID-token verification and per-user authorization to protected Express write routes.
-- Persist user-owned listings and additional profile settings in a database; saved-app cross-device sync is implemented with Firestore rules in `firestore.rules`.
-- Add rate limiting, security headers, abuse reporting, audit trails, and production monitoring.
-- For Google Play, create and test a native Android wrapper/app, implement native Google sign-in and microphone permissions, sign an Android App Bundle, and complete Play Console requirements.
+1. React sends message text, recent conversation history and optional context to Express.
+2. Express loads the current catalog and RAG document chunks from MySQL when available.
+3. Python identifies a specialist route based on intent.
+4. RAG retrieves relevant app and knowledge documents using keyword scoring or Gemini embeddings.
+5. Gemini receives general chat history plus system guidance and, for AppVerse-specific queries, retrieved source context.
+6. Response includes model/fallback mode and retrieval source titles. If Gemini is not configured or fails, the API returns an explicitly labelled local fallback.
+
+## Release lifecycle
+
+1. Developer submits an app and initial release.
+2. Admin approves or rejects the listing and pending release.
+3. Public listing shows only published apps and approved versions.
+4. Developer submits a higher version code and release notes; admin approves the release.
+5. Users can request a download or update package URL, install on their device and confirm completion to update their installed version record.
+
+## Important limitations
+
+- The numerical six-month download projection uses a linear-trend baseline, not a trained ML forecast model.
+- Gemini specialist routing is prompt/context orchestration around one model service, not a distributed autonomous agent platform.
+- Paid prices are listing metadata; checkout, billing, payout and settled-revenue ledger are not implemented.
+- Binary storage is external; AppVerse holds HTTPS URL metadata and optional SHA-256 checksums.
+- Local Python embedding vectors are cached in process. A persistent vector database/distributed cache is recommended for production scale.
+- Full production deployment needs MySQL, Firebase Admin credentials, Gemini credentials and public API/AI-service endpoints.

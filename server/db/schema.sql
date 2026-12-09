@@ -183,7 +183,8 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 -- Demo catalog seed data. The seed makes the marketplace immediately useful after DB setup.
 INSERT IGNORE INTO categories (name, slug) VALUES
 ('Productivity','productivity'),('Design','design'),('Music','music'),('Finance','finance'),
-('Travel','travel'),('Education','education'),('Developer tools','developer-tools'),('Games','games');
+('Travel','travel'),('Education','education'),('Developer tools','developer-tools'),('Games','games'),
+('Health & Fitness','health-fitness'),('Utilities','utilities'),('Social','social');
 
 INSERT INTO developers (display_name) SELECT 'Northstar Labs' WHERE NOT EXISTS (SELECT 1 FROM developers WHERE display_name='Northstar Labs');
 INSERT INTO developers (display_name) SELECT 'Daylight Studio' WHERE NOT EXISTS (SELECT 1 FROM developers WHERE display_name='Daylight Studio');

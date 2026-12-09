@@ -1,177 +1,338 @@
-# AppVerse AI v3.5 — Launch-ready PWA + Firebase Auth diagnostics
+# AppVerse AI v4.0.1 — Play Store-inspired marketplace + Gemini AI
 
-A React + Express application-discovery marketplace with a catalog-grounded AI assistant, optional Python retrieval service, microphone voice input, Firebase Authentication, Firestore-powered cross-device saved apps, MySQL schema, and developer listing copilot.
+AppVerse AI is a full-stack application marketplace inspired by Google Play Store. It combines a user-facing app discovery store, a developer publishing/version console, an administrator moderation console, and a Gemini-powered assistant with marketplace retrieval (RAG).
 
-## 1. Run locally (Windows / VS Code)
+This release replaces the Java Spring Boot backend from the supplied capstone reference with the requested Node.js/Express and Python/FastAPI stack. It keeps the reference's core user, developer and admin workflows and adds release approval, package checks, update tracking and an administrator-managed RAG knowledge base.
 
-Requirements: Node.js 20.11+ and npm. Python and MySQL are optional for the first preview.
+## Product modules
 
-1. Extract the ZIP into a new folder and open the folder that contains the root `package.json`.
-2. This v3.5 ZIP includes a prefilled `client/.env` containing the Firebase Web client configuration you supplied for project `appverse-ai-4581b`. It is excluded by `.gitignore`, so it will not be committed with `git add .`. Do not replace it with an old `.env` file. For a different Firebase project, edit the four `VITE_FIREBASE_*` values using that project’s Web App config.
-3. Open the VS Code terminal and run:
+### User marketplace
+- Discover applications by text, category and sorting.
+- Open app detail pages with listing assets, version history and published reviews.
+- Save apps; signed-in user favorites synchronize through Firestore when the database and rules are configured.
+- Submit 1–5 star ratings and reviews; a published review recalculates the app average.
+- Request a package download from a released HTTPS package URL. Download tracking is recorded by the backend.
+- View the Update Center for released versions of apps the user confirmed installing.
+- Confirm an update only after the user has installed the package on their device.
+
+### Developer Console
+- Request developer access; an administrator approves or rejects the request.
+- Submit an application listing and its initial version for review.
+- Add app icons, banners and screenshots through HTTPS asset URLs.
+- Submit higher version codes, release notes, beta/stable channel, optional mandatory-update metadata and SHA-256 checksum.
+- View published apps, tracked download activity, average rating and six-month download projections.
+- Forecast values use a transparent linear-trend baseline. Gemini can add a narrative when configured; the projection is not a guarantee.
+
+### Admin Console
+- Bootstrap a first administrator using the server-side CLI described below.
+- View platform overview and user accounts.
+- Grant or revoke USER / DEVELOPER / ADMIN roles while protecting the last administrator.
+- Review developer access requests, app submissions and app-version releases.
+- Publish or hide reviews and inspect sentiment/spam flags.
+- Ingest and remove RAG knowledge documents for application and platform documentation.
+- Review actions are written to the audit log.
+
+### AppVerse AI assistant
+- General-purpose Gemini conversation when `GEMINI_API_KEY` is configured on the Python service.
+- Specialist intent routing for general questions, app discovery, app comparison, developer workflow help, review intelligence and developer insights.
+- Retrieval-augmented prompts use app catalog entries and indexed platform/app documentation.
+- Gemini Embedding 2 can be enabled for semantic retrieval; keyword retrieval remains available as a fallback.
+- Listing copilot, review sentiment analysis and forecast explanations use Gemini when configured and transparent local/statistical fallbacks otherwise.
+- Browser microphone input uses Web Speech API where supported. Typed chat remains available on all browsers.
+
+## Technology stack
+
+| Layer | Technology |
+|---|---|
+| Frontend | HTML5, CSS3, JavaScript, React 18, Vite |
+| UI routing/state | React components and hooks |
+| Backend | Node.js 22+, Express.js, REST APIs |
+| Primary database | MySQL 8.0+ |
+| Authentication | Firebase Authentication (Google and email/password) |
+| Server authorization | Firebase Admin ID-token verification + MySQL RBAC |
+| AI service | Python 3.10+, FastAPI |
+| Generative AI | Google Gemini API |
+| RAG | App/catalog/document retrieval, Gemini embeddings, cosine similarity, keyword fallback |
+| PWA | Web App Manifest, service worker, install prompt |
+| Charts | Lightweight React download/forecast visualizations |
+| Tooling | npm workspaces, Node test runner, Python unittest, GitHub Actions |
+
+## Quick start — Windows / VS Code
+
+### Requirements
+- Node.js 22 or newer and npm.
+- Python 3.10+ for the AI microservice (optional for the UI and Express demo catalog).
+- MySQL 8.0+ for real marketplace publishing, roles, releases, reviews and analytics.
+- A Firebase project for real login. This archive includes the Firebase **web client configuration** supplied for `appverse-ai-4581b`; it does not include a Firebase Admin private service-account key or Gemini API key.
+
+### Run the website and Express demo API
+
+1. Extract the ZIP into a new folder.
+2. Open the folder containing the root `package.json` in VS Code.
+3. The ZIP includes `client/.env` for your existing Firebase Web App configuration. Do not overwrite it with an older `.env`; the file is excluded from Git by `.gitignore`.
+4. Create missing local environment templates (this keeps the existing Firebase config):
+
+```powershell
+npm run setup:local
+```
+
+5. Install Node dependencies and run the automated checks:
 
 ```powershell
 npm install
 npm test
+npm run test:python
+```
+
+6. Start the React frontend and Express demo API:
+
+```powershell
 npm run dev
 ```
 
-4. Open <http://localhost:5173>.
+7. Open <http://localhost:5173>.
 
-The root npm workspace installs the frontend and backend together. `npm run dev` starts Express on port 5000 and Vite on port 5173. The built-in app catalog and local AI assistant work without a database or AI key.
+`npm run dev` starts the Express API on port 5000 and Vite on port 5173. Without MySQL, the API intentionally uses its built-in demo catalog. Without the Python service and a Gemini key, the assistant uses an explicitly labelled local/catalog fallback; general-purpose Gemini responses require a server-side API key and the Python service.
 
-## 2. Sign-in flow: Google account + AppVerse email/password
+### Run tests
 
-AppVerse uses Firebase Authentication for real accounts. The sign-in screen has:
+```powershell
+npm test
+npm run test:python
+npm run test:all
+npm run build
+```
 
-- **Continue with Google** — Google opens an account chooser. The user selects a Google Account and completes Google's own verification when needed. This is the closest web equivalent to the Play Store's Google Account sign-in.
-- **Create an account** — creates a separate AppVerse account using email and a password. Use a password you create for AppVerse; it is not your Gmail password.
-- **Sign in** — existing AppVerse email/password account.
-- **Forgot password?** — sends a Firebase password-reset email.
-- **Remembered sign-in** — Firebase browser-local persistence keeps the user signed in on the same browser/device until they sign out.
-- **Explore with a demo profile** — a clearly labelled local preview only; it does not create a real account.
+`npm test` runs Node's built-in test runner. `npm run test:python` runs Python unittest coverage. `npm run build` creates `client/dist`.
 
-### Connect Firebase (required for real Google and password sign-in)
+## Firebase Authentication
 
-The package is preconfigured for the AppVerse AI Firebase Web app you supplied. The Firebase Web config/API key identifies the project and is public client configuration by design; it is not a service-account secret. Keep `.env` ignored by Git. Never include service-account private keys, database passwords, or LLM provider secrets in the frontend.
+The React client uses Firebase Authentication for Google Sign-In and AppVerse email/password registration, login and password reset. Google handles the Google account password; AppVerse never requests it. Email/password accounts use a separate AppVerse password.
 
-1. Open <https://console.firebase.google.com/> and select your existing **AppVerse AI** Firebase project. Do not create another project if you already created this one.
-2. In Project settings → General → Your apps, use your existing **AppVerse AI Web** app and its Firebase configuration values. If you have not registered a web app yet, add one now.
-3. Open Firebase Console → **Authentication** → **Sign-in method** (or Providers, depending on console layout). Enable **Google** and **Email/Password**. Set the support email for the Google provider.
-4. In Authentication → Settings → **Authorized domains**, make sure `localhost` and your deployed frontend domain are listed.
-5. The included `client/.env` is already filled with the Web App configuration you supplied for `appverse-ai-4581b`. You do not need to recreate it for this ZIP. If the file is accidentally deleted, copy `client/.env.example` to `client/.env` and fill in the four values from Firebase Project settings → General → Your apps → AppVerse AI Web → Config.
+1. Open <https://console.firebase.google.com/> and select the existing AppVerse AI project.
+2. Confirm Google and Email/Password providers are enabled under Authentication → Sign-in method.
+3. Under Authentication → Settings → Authorized domains, add `localhost` and your deployed frontend hostname.
+4. The included `client/.env` has the Firebase web config from the registered AppVerse AI Web app. If it is deleted, copy `client/.env.example` to `client/.env` and enter the four web config values from Project settings → General → Your apps → AppVerse AI Web → Config.
+5. Do not put a Firebase service-account JSON or Gemini key in `client/.env` or any `VITE_` variable.
 
-6. Stop any old dev server with Ctrl+C, then start `npm run dev`. The Google, email signup, email/password login, and password reset actions use Firebase Authentication when the key is accepted by Identity Toolkit.
+To diagnose an invalid Firebase API key, run:
 
-### Diagnose `auth/api-key-not-valid`
+```powershell
+npm run firebase:check
+```
 
-Run `npm run firebase:check` from the project root. This reads the exact key in `client/.env` (without printing it) and sends an empty, non-mutating test request to Identity Toolkit. A valid key returns an expected missing-field response; `API_KEY_INVALID` means Google rejects that key for this project. Also check for duplicate `client/.env.local`, `client/.env.development`, or PowerShell `VITE_FIREBASE_*` environment variables that can override `client/.env`.
+The diagnostic does not print the full key and sends a non-mutating test request to Identity Toolkit.
 
-For Vercel, add the same `VITE_FIREBASE_*` variables in Project → Settings → Environment Variables, add the Vercel domain to Firebase Authorized domains, and redeploy. Vite environment variables are public client configuration, not private server keys. Never put a service-account private key or LLM secret in a `VITE_` variable.
+## MySQL setup — full marketplace workflows
 
-### What is the password?
-
-If the user chooses **Continue with Google**, Google handles the account and password. AppVerse never asks for the Google password. If the user chooses **Create an account**, they create an AppVerse-specific password. They must use that same AppVerse password for later email/password sign-in.
-
-If Firebase is not configured, selecting the Google or email/password action shows setup guidance; it does not simulate a successful Google or password login. The demo preview remains available so the website can still be explored before Firebase is connected.
-
-## 3. Saved apps — sync across devices with Firestore
-
-The saved-app collection starts **empty**. There are no preselected or seeded bookmarks. When a signed-in user selects a bookmark on a marketplace card, it is saved under that Firebase user's UID in Cloud Firestore. The app listens for real-time updates, so the same account sees the same saved list on another phone, tablet, or computer. Demo-profile bookmarks remain local to that browser.
-
-### Create the Firestore database (free quota)
-
-1. Open <https://console.firebase.google.com/> and select the AppVerse AI project.
-2. Open **Build → Firestore Database** (or **Databases & Storage → Firestore Database**).
-3. Click **Create database**. Choose **Start in production mode**. Do not choose test mode.
-4. For the database location, select a region close to your users. For users mainly in India, `asia-south1` (Mumbai) or `asia-south2` (Delhi) are available choices. **Choose carefully: Firestore's database location cannot be changed after creation.** See <https://firebase.google.com/docs/firestore/locations>.
-5. Keep the Firebase project on the **Spark** plan. The standard Cloud Firestore free quota currently includes 1 GiB stored data, 50,000 document reads/day, 20,000 writes/day, 20,000 deletes/day and 10 GiB outbound transfer/month. Only one database per project receives this free quota. Usage beyond the free quota requires billing to use more capacity; this project does not ask you to upgrade. See <https://firebase.google.com/docs/firestore/quotas>.
-
-### Publish the security rules
-
-1. In Firebase Console → Firestore Database → **Rules**, replace the editor contents with the contents of this project's `firestore.rules` file.
-2. Click **Publish**. Do not use open/test rules for a public app.
-3. The rules allow each authenticated user to read and change only documents under `users/{their-uid}/savedApps`. Other users' saved apps are denied.
-
-### Test cross-device sync
-
-1. Start AppVerse AI and sign in with your real Google or AppVerse email account.
-2. Save one app from Discover. Open **Saved apps** and wait for the status to say **Saved apps sync with this account across your devices**.
-3. Open the deployed website or local site on another device/browser and sign in with the **same Firebase account**. The saved app should appear there.
-4. Remove the bookmark on either device. The other device should update automatically while both are online.
-
-If Firestore has not been created or the security rules have not been published, the app falls back to this browser's local storage and explains the setup issue on the Saved apps page. It will not silently claim that cross-device sync is working. Existing local bookmarks are migrated to Firestore the first time a new cloud collection is initialized.
-
-## 4. AI assistant microphone
-
-The microphone button uses the browser Web Speech API. On supported Chrome/Edge versions, click the mic, grant microphone permission, speak, then send the transcribed text. If voice recognition is unavailable or permission is denied, the page shows an explanation and typed chat remains available. Browser speech recognition support varies; some browsers may send audio to a browser-managed recognition service and may require a network connection.
-
-For the published site, serve over HTTPS (localhost is treated as a secure development origin by modern browsers) and include microphone access in your privacy disclosure. Voice availability inside an Android WebView depends on the WebView/runtime; test on real Android devices before Play Store submission.
-
-## 5. Install AppVerse AI on phones, tablets and computers (PWA)
-
-The v3.5 sign-in page and signed-in dashboard both show an **Install App** button. On a first eligible visit, a one-time in-page offer appears with **Install App** and **Not now** actions; choosing Not now suppresses the offer for seven days. The top install button remains available. When a supported browser exposes `beforeinstallprompt`, the button opens the native installation prompt. If the browser uses a manual flow, the button opens platform-specific instructions instead. After installation, the button reports that AppVerse AI is installed.
-
-- **Android:** use Chrome and choose Install app (or Add to Home screen) from the browser menu when the automatic prompt is unavailable.
-- **iPhone/iPad:** open the HTTPS website in Safari, tap Share, then Add to Home Screen.
-- **Windows/macOS/Linux desktop:** use a supported Chromium browser and choose Install App from the address-bar icon or browser menu when available.
-
-The web app manifest includes 192px and 512px PNG icons (including a maskable icon), an SVG icon, a standalone display mode, and a service worker. This installs a PWA/web app, not a native APK. A signed APK/AAB is a separate Android packaging task. The deployed site must use HTTPS. Browser support and install eligibility vary; no website can force every browser to display a native installation prompt. The in-app Install App button remains visible and explains the correct manual steps where needed.
-
-## 6. Optional MySQL
-
-1. Create a MySQL database named `appverse_ai`.
-2. Run `server/db/schema.sql`.
+1. Install MySQL 8.0+ and create/use the database `appverse_ai`.
+2. Run these SQL files **in this exact order, once each**:
+   - `server/db/schema.sql`
+   - `server/db/migrations/001_identity_rbac.sql`
+   - `server/db/migrations/002_marketplace_ai.sql`
 3. Copy `server/.env.example` to `server/.env` and set `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD`, and `MYSQL_DATABASE`.
-4. Restart `npm run dev`.
+4. Set `FIREBASE_PROJECT_ID=appverse-ai-4581b`.
+5. Start the app with `npm run dev`.
 
-Without MySQL, the Express API uses an in-memory demo catalog.
+The migrations use `ALTER TABLE` and are intended to be applied once after the base schema. Back up an existing database before running them. `npm run db:info` reports whether database and Firebase Admin configuration values are present without printing secrets.
 
-## 7. Optional Python AI service
+### Firebase Admin credentials for protected APIs
+
+Firebase web config is public client configuration, but protected Express routes require Firebase Admin credentials on the server:
+
+1. In Firebase Console → Project settings → Service Accounts, generate a private service-account key for the AppVerse AI project.
+2. Store it locally at `server/secrets/firebase-admin.json` (that folder and service-account JSON files are ignored by Git).
+3. In `server/.env`, set:
+
+```env
+FIREBASE_PROJECT_ID=appverse-ai-4581b
+GOOGLE_APPLICATION_CREDENTIALS=./server/secrets/firebase-admin.json
+```
+
+Alternatively, a hosting provider can set `FIREBASE_SERVICE_ACCOUNT_JSON` to the full service-account JSON as a private server environment variable. Never commit that JSON, paste it into frontend code, or put it in a `VITE_` variable.
+
+After MySQL and Firebase Admin are configured, set this in `client/.env` to enable backend profile/role sync:
+
+```env
+VITE_SYNC_BACKEND_IDENTITY=true
+```
+
+Restart the frontend after changing Vite environment values.
+
+### Bootstrap the first administrator
+
+1. Start the API with MySQL and Firebase Admin configured.
+2. Sign in to AppVerse once using your Firebase account. The first protected `/api/v1/auth/me` request creates/synchronizes the MySQL identity.
+3. From the repository root run:
+
+```powershell
+npm run admin:promote -- your-account@example.com
+```
+
+4. Sign out and sign in again to refresh the role profile. Only promote an account you control. The script writes an audit-log entry and does not create or bypass account passwords.
+
+Other users begin with USER role. They can request DEVELOPER access from the UI; an ADMIN reviews the request before developer publishing is enabled.
+
+## Gemini AI and RAG setup
+
+The Gemini key belongs only on the Python/Express server side. The React app must never receive it.
+
+1. Get a Gemini API key from <https://aistudio.google.com/api-keys> (usage and model availability depend on Google's current plan/quota).
+2. Copy `ai-service/.env.example` to `ai-service/.env`.
+3. Set:
+
+```env
+GEMINI_API_KEY=your_gemini_api_key
+GEMINI_MODEL=gemini-3.8-flash
+GEMINI_EMBEDDING_MODEL=gemini-embedding-2
+USE_VECTOR_RAG=true
+CLIENT_ORIGIN=http://localhost:5173
+```
+
+4. Create and activate a Python virtual environment, then install the AI service dependencies:
 
 ```powershell
 python -m venv ai-service/.venv
 .\ai-service\.venv\Scripts\Activate.ps1
 pip install -r ai-service/requirements.txt
-uvicorn app.main:app --app-dir ai-service --reload --port 8000
 ```
 
-Copy `ai-service/.env.example` to `ai-service/.env` to configure an LLM provider. Set `AI_SERVICE_URL=http://127.0.0.1:8000` in `server/.env`. The assistant retains local catalog retrieval when the Python service or LLM is not configured.
-
-## 8. Tests and production build
+5. Set `AI_SERVICE_URL=http://127.0.0.1:8000` in `server/.env`.
+6. From the project root, run all three local services together:
 
 ```powershell
-npm test
-npm run build
+npm run dev:all
 ```
 
-`npm test` runs Node's built-in test runner for catalog and assistant logic. The production frontend output is `client/dist`.
+This starts Express (5000), Vite (5173) and FastAPI (8000). If you prefer separate terminals, `npm run dev` starts the web/API pair and `npm run dev:ai` starts FastAPI.
 
-## 9. Deploy web app
+The service exposes `/health`, `/chat`, `/recommend`, `/listing`, `/review-analysis`, `/forecast`, and `/embed`. It uses Gemini for general chat, specialist routing, listing generation, review analysis and forecast explanations. When Gemini is not configured or unavailable, it returns explicitly labelled local or statistical fallbacks rather than claiming that a general LLM response was generated.
+
+RAG sources include the built-in AppVerse knowledge corpus, the app catalog, and documents ingested by an authenticated ADMIN from Admin Console → AI knowledge. The semantic retrieval path uses Gemini embeddings with an in-process cache and keyword fallback. For high-volume production, use a persistent vector store and a distributed cache rather than relying on this single-process cache.
+
+## Marketplace app submission and release flow
+
+1. A regular USER requests DEVELOPER access.
+2. An ADMIN approves the request. The backend creates the developer profile and role.
+3. A DEVELOPER submits an application listing and initial version. The app and initial release enter review.
+4. An ADMIN reviews and approves/rejects the app and its pending first version.
+5. Published apps appear in public discovery. Their app detail page shows available assets, releases and published reviews.
+6. A DEVELOPER submits a higher `version_code` with release notes and an HTTPS package URL. An ADMIN approves the version.
+7. Users see available releases in Update Center if they previously confirmed an installation. They open the package URL and install it themselves, then confirm completion in AppVerse.
+
+### Package and app asset hosting
+
+This version stores secure HTTPS URLs and metadata; it does **not** upload or host APK/EXE binaries itself. Upload binaries and images to a trusted object-storage service or a verified HTTPS host, then submit the resulting URL. For Android, ensure the APK has the same package/application ID and signing certificate lineage as the installed application. AppVerse does not silently install packages; users must approve installation on their device. A checksum is optional but validated as 64 hexadecimal characters when supplied.
+
+Paid and subscription listing metadata can be recorded, but a payment gateway, checkout, payouts and settled-revenue reporting are not included. The Developer Console labels its paid download aggregate as estimated catalog value, not actual revenue.
+
+## Deployment
 
 ### Vercel frontend
 
-- Push the repository to GitHub.
-- Import it into Vercel. Set the Root Directory to `client`.
-- Build command: `npm run build`; output directory: `dist`.
-- Set `VITE_API_URL` to the HTTPS URL of the separately deployed Express API (leave blank only for a local Vite proxy).
-- Set the `VITE_FIREBASE_*` variables in Vercel and add the Vercel domain to Firebase Authentication Authorized domains.
-- Redeploy after setting environment variables.
+- Import the GitHub repository into Vercel.
+- Set **Root Directory** to `client`.
+- Framework: Vite. Build command: `npm run build`. Output directory: `dist`.
+- Add `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID` and `VITE_SYNC_BACKEND_IDENTITY` as Vercel environment variables.
+- Set `VITE_API_URL` to the public HTTPS origin of the separately deployed Express API once it is deployed.
+- Add the Vercel hostname to Firebase Authentication → Settings → Authorized domains, then redeploy.
 
-The Express API and optional Python AI service must be deployed separately. The Vercel frontend does not host the root development command.
+### Express and Python services
 
-## 10. About publishing to Google Play Store
+Deploy `server/` as a separate Node.js service and `ai-service/` as a separate Python service. Configure:
 
-This ZIP currently runs as a responsive web app/PWA. **It is not an Android App Bundle (`.aab`) and cannot be uploaded directly to Google Play Console.** To publish the product as an Android app, the next engineering phase is to add and test an Android wrapper/native app (for example, Capacitor), configure a permanent Android application ID, app icons/splash screen, microphone permission and privacy disclosures, build and sign an Android App Bundle, then complete Play Console testing and store listing requirements. Google Play account sign-in inside a native app may require a native Google sign-in integration; the browser Firebase popup should not be assumed to work inside every Android WebView. Test on physical Android devices.
+- Express: `CLIENT_ORIGIN` as the exact deployed frontend origin; `FIREBASE_PROJECT_ID`, server-only Firebase Admin credentials and MySQL connection variables.
+- Python: `GEMINI_API_KEY`, model settings and `CLIENT_ORIGIN`.
+- Express: `AI_SERVICE_URL` pointing to the Python service.
+- Vercel: `VITE_API_URL` pointing to Express.
 
-Before public launch, also add server-side Firebase ID-token verification for protected write APIs, database-backed per-user saved lists, rate limiting, security headers, app ownership verification, abuse reporting, privacy policy, terms, and production monitoring. The current publish flow is a marketplace demo, not a public APK distribution service.
+Do not set `VITE_API_URL` to a localhost address in production. The frontend can display the local demo catalog without the backend, but publishing, protected developer/admin workflows, download tracking, persistent analytics, Gemini general chat and cloud database features require their backend services.
 
-## 11. Project structure
+## PWA installation
+
+The sign-in page and dashboard include an Install App action and first-visit Install / Not now offer. It uses the native browser prompt when available; otherwise it shows manual instructions. The manifest and service worker support installable browser experiences on eligible Android, desktop and Apple devices. A PWA is not a native APK/AAB. Browsers control whether and when a native install prompt is available; no site can force every browser to show it.
+
+## Security and production checklist
+
+- Keep `client/.env`, `server/.env`, `ai-service/.env`, service-account keys and Gemini API keys out of Git.
+- Publish `firestore.rules` before relying on Firestore favorites synchronization.
+- Configure Firebase authorized domains and verify Google/email auth on the deployed origin.
+- Use HTTPS for frontend, API, AI service and package URLs.
+- Keep Firebase Admin credentials and Gemini key server-side only.
+- Use the SQL migrations in order and back up the database before migrations.
+- Configure production backups, rate limiting at the edge/API, structured logs, monitoring and alerting before public scale.
+- A professional security review, load test, abuse review and device/browser QA are still required before calling the product production-grade.
+
+## Tests and verified scope
+
+Run `npm run test:all` for the Node and Python unit suites. Run `npm run build` after `npm install` to produce the frontend production bundle.
+
+The project package is syntax-checked and unit tested, but a complete dependency install, Vite production build, live MySQL migration, Firebase Admin token verification and Gemini API call must be verified in your environment with your own credentials. No source ZIP can guarantee zero defects on every machine or external service.
+
+## Project structure
 
 ```text
-AppVerse-AI-v3.5-Launch-Ready/
+AppVerse-AI-v4-Complete/
 ├── package.json
-├── client/       # React, Vite, Firebase Auth client, browser UI, PWA assets
-├── server/       # Express REST API, MySQL schema and tests
-├── ai-service/   # Python FastAPI retrieval + optional LLM/embeddings
-├── docs/         # Architecture notes
-└── .github/      # CI workflow
+├── client/             # React + Vite marketplace, auth, PWA and role-based views
+├── server/             # Express API, Firebase Admin, MySQL schema/migrations
+├── ai-service/         # Python FastAPI, Gemini, agent routing and RAG
+├── docs/               # Architecture, capstone traceability and release checks
+├── firestore.rules
+└── .github/workflows/  # CI checks
 ```
 
-## Security notes
+## Reference documentation
 
-- Never commit `.env`, Firebase service-account files, database passwords or AI-provider secrets.
-- Firebase web config is public client configuration; it is not an authorization secret. Configure Firebase Auth domain restrictions and backend rules correctly.
-- Firestore saved-app records are protected with `firestore.rules`; publish those rules before deployment.
-- Before production, verify Firebase ID tokens on protected backend routes and enforce per-user authorization on database records.
-- Use real test accounts and HTTPS before public deployment.
+- Supplied AppVerse AI capstone document and presentation: `docs/CAPSTONE-FEATURE-TRACEABILITY.md`.
+- Architecture: `docs/ARCHITECTURE.md`.
+- Gemini model lifecycle: <https://docs.cloud.google.com/gemini/platform/models/model-versions>.
+- Gemini Embedding 2: <https://docs.cloud.google.com/gemini/platform/models/gemini/embedding-2>.
+- Firebase Authentication: <https://firebase.google.com/docs/auth>.
+- Firebase Admin token verification: <https://firebase.google.com/docs/auth/admin/verify-id-tokens>.
+- Firestore security rules: <https://firebase.google.com/docs/firestore/security/get-started>.
+- PWA installability: <https://developer.mozilla.org/docs/Web/Progressive_web_apps/Guides/Making_PWAs_installable>.
 
-## 12. Official references
+## Push v4.0.1 to your existing GitHub repository safely
 
-- Firebase Google provider sign-in: <https://firebase.google.com/docs/auth/web/google-signin>
-- Firebase email/password authentication: <https://firebase.google.com/docs/auth/web/password-auth>
-- Firebase browser auth persistence: <https://firebase.google.com/docs/auth/web/auth-state-persistence>
-- MDN Web Speech API: <https://developer.mozilla.org/en-US/docs/Web/API/Web_Speech_API>
-- Capacitor Android setup: <https://capacitorjs.com/docs/android>
-- Google Play app setup and Android App Bundles: <https://support.google.com/googleplay/android-developer/answer/9859152>
-- Google Play personal-account testing rules: <https://support.google.com/googleplay/android-developer/answer/14151465>
+The currently deployed v3.5 site can remain live while you test v4.0.1. Recommended workflow: create a separate branch first and let Vercel create a Preview Deployment.
+
+1. In a new folder, clone your existing repository:
+
+```powershell
+git clone https://github.com/uday-kiran566/appverse-ai.git appverse-ai-v4
+cd appverse-ai-v4
+git checkout -b v4-full-marketplace
+```
+
+2. Extract this ZIP to a temporary folder. Copy its project files and folders into the `appverse-ai-v4` clone, overwriting matching project files. Do not copy or replace the clone's `.git` folder.
+3. Confirm the root `package.json`, `client`, `server`, `ai-service`, `firestore.rules`, `README.md` and `.gitignore` are present.
+4. Check the files that Git is about to upload:
+
+```powershell
+git status --short
+```
+
+`client/.env`, `server/.env`, `ai-service/.env`, `server/secrets/` and any service-account JSON must not appear as staged files. The Firebase browser config in `client/.env` is public client configuration but is intentionally kept out of Git; server credentials and Gemini keys are private secrets.
+
+5. Commit and push the branch:
+
+```powershell
+git add -A
+git status --short
+git commit -m "Upgrade AppVerse AI to full marketplace v4.0.1"
+git push -u origin v4-full-marketplace
+```
+
+6. Check the branch on GitHub and its Vercel Preview Deployment. Do not replace `main` or the production deployment until the backend, MySQL, Firebase Admin, Gemini service and browser flows are configured and tested. After acceptance, merge the branch into `main` to trigger the production deployment.
+
+## Local service commands summary
+
+- `npm run setup:local` — creates missing `server/.env` and `ai-service/.env` from templates; preserves your existing `client/.env`.
+- `npm run dev` — runs React + Express with the demo catalogue/local AI fallback.
+- `npm run dev:all` — runs React, Express and the Python FastAPI service together (Python requirements must be installed first).
+- `npm run check` — runs Node tests, Python tests and Vite production build.
+
+## Verification report for this archive
+
+The source archive was checked with 48 Node tests, 12 Python unit tests, Python bytecode compilation, Node syntax checks and React JSX transpilation checks. The FastAPI `/health`, `/chat`, `/recommend`, `/listing`, `/review-analysis`, `/forecast` and `/embed` routes were smoke-tested with local requests. A complete Vite production build could not be executed in the packaging environment because the npm registry DNS lookup failed (`EAI_AGAIN registry.npmjs.org`). Therefore run `npm install`, `npm run check` and the real Firebase/MySQL/Gemini integration checks on your development computer before merging this branch to production.

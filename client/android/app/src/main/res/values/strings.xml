@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">AppVerse AI</string>
+    <string name="title_activity_main">AppVerse AI</string>
+    <string name="package_name">com.udaykiran.appverseai</string>
+    <string name="custom_url_scheme">com.udaykiran.appverseai</string>
+</resources>

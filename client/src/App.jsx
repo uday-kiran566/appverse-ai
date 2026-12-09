@@ -7,6 +7,8 @@ import {
 } from 'lucide-react';
 import { buildLocalAssistantReply, buildLocalListingDraft } from './aiFallbacks.js';
 import { auth, firebaseConfigured, firebaseSignInGoogle, firebaseSignInEmail, firebaseCreateAccount, firebaseSendPasswordReset, firebaseSignOut, firebaseUserProfile, firebaseAuthListener, friendlyFirebaseError, firebaseConfigStatus, diagnoseFirebaseConfiguration } from './firebaseAuth.js';
+import { apiFetch, getCurrentBackendProfile } from './apiClient.js';
+import { DeveloperAccessView, DeveloperConsoleView, UpdatesCenterView, AdminConsoleView } from './AdvancedViews.jsx';
 import { getFavoritesStorageKey, normalizeFavorites } from './favorites.js';
 import { subscribeToCloudFavorites, setCloudFavorite, getFavoritesSyncError } from './firebaseFavorites.js';
 
@@ -254,15 +256,95 @@ function EmptyState({ icon: Icon = Bookmark, title, description, actionLabel, on
 }
 
 function AppDetailsModal({ app, saved, onClose, onSave }) {
+  const [reviews, setReviews] = useState([]);
+  const [versions, setVersions] = useState([]);
+  const [assets, setAssets] = useState([]);
+  const [pendingInstall, setPendingInstall] = useState(null);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!app?.id) return undefined;
+    let active = true;
+    Promise.all([
+      fetch(api(`/api/v1/apps/${encodeURIComponent(app.id)}/reviews`)).then(response => response.ok ? response.json() : null).catch(() => null),
+      fetch(api(`/api/v1/apps/${encodeURIComponent(app.id)}/versions`)).then(response => response.ok ? response.json() : null).catch(() => null),
+      fetch(api(`/api/v1/apps/${encodeURIComponent(app.id)}/assets`)).then(response => response.ok ? response.json() : null).catch(() => null)
+    ]).then(([reviewData, versionData, assetData]) => {
+      if (!active) return;
+      setReviews(reviewData?.reviews || []);
+      setVersions(versionData?.versions || []);
+      setAssets(assetData?.assets || []);
+    });
+    return () => { active = false; };
+  }, [app?.id]);
+
   if (!app) return null;
+
+  const submitReview = async (event) => {
+    event.preventDefault();
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const response = await apiFetch(api(`/api/v1/apps/${encodeURIComponent(app.id)}/reviews`), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rating: Number(reviewRating), comment: reviewComment.trim() })
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || 'Could not submit your review.');
+      setNotice(payload.message || 'Your review was submitted.');
+      setReviewComment('');
+      const refreshed = await fetch(api(`/api/v1/apps/${encodeURIComponent(app.id)}/reviews`));
+      if (refreshed.ok) { const data = await refreshed.json(); setReviews(data.reviews || []); }
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+
+  const downloadApp = async () => {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const response = await apiFetch(api(`/api/v1/apps/${encodeURIComponent(app.id)}/download`), { method: 'POST' });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || 'Download could not be prepared.');
+      if (payload.packageUrl) {
+        setPendingInstall({ packageUrl: payload.packageUrl, versionCode: payload.versionCode, version: payload.version });
+        setNotice('The publisher package is ready. Open the package link, complete installation on your device, then confirm below to enable update tracking.');
+      }
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+
+  const confirmInstall = async () => {
+    if (!pendingInstall) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const response = await apiFetch(api(`/api/v1/apps/${encodeURIComponent(app.id)}/confirm-install`), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ versionCode: Number(pendingInstall.versionCode) }) });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || 'Could not confirm installation.');
+      setNotice(payload.message || 'Installation confirmed.');
+      setPendingInstall(null);
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+
   return <div className="modal-backdrop" role="presentation" onMouseDown={onClose}><section className="details-modal" role="dialog" aria-modal="true" aria-labelledby="details-title" onMouseDown={event => event.stopPropagation()}>
     <button className="modal-close" type="button" onClick={onClose} aria-label="Close details"><X size={19} /></button>
     <div className="details-heading"><AppIcon app={app} /><div><span className="eyebrow">APPVERSE LISTING</span><h2 id="details-title">{app.name}</h2><p>{app.developer} · {app.category}</p></div></div>
     <div className="details-stats"><div><strong>{app.rating ? `${app.rating.toFixed(1)} ★` : 'New'}</strong><span>Rating</span></div><div><strong>{app.downloads}</strong><span>Downloads</span></div><div><strong>{app.price}</strong><span>Pricing</span></div></div>
     <h3>About this application</h3><p className="details-description">{app.description}</p>
+    {assets.filter(asset => asset.asset_type === 'screenshot' || asset.asset_type === 'banner').length > 0 && <div className="details-asset-gallery">{assets.filter(asset => asset.asset_type === 'screenshot' || asset.asset_type === 'banner').map(asset => <img key={asset.id} src={asset.asset_url} alt={asset.alt_text || `${app.name} screenshot`} loading="lazy" />)}</div>}
     <div className="details-tags">{(app.tags || []).map(tag => <span key={tag}>{tag}</span>)}</div>
-    <div className="platform-note"><ShieldCheck size={17} /><span>Demo marketplace listing. Check the publisher, permissions and official source before installing an app.</span></div>
-    <div className="details-actions"><button className={`button ${saved ? 'button-saved' : 'button-secondary'}`} type="button" onClick={() => onSave(app.id)}><Bookmark size={16} fill={saved ? 'currentColor' : 'none'} />{saved ? 'Saved to library' : 'Save app'}</button><button className="button button-primary" type="button" onClick={() => window.alert('This portfolio demo does not distribute executable packages. Connect a verified official store link to enable installation.')}>View install options<ExternalLink size={15} /></button></div>
+    {(app.websiteUrl || app.supportUrl || app.privacyPolicyUrl) && <div className="details-links">{app.websiteUrl && <a href={app.websiteUrl} target="_blank" rel="noreferrer">Official website <ExternalLink size={13}/></a>}{app.supportUrl && <a href={app.supportUrl} target="_blank" rel="noreferrer">Support <ExternalLink size={13}/></a>}{app.privacyPolicyUrl && <a href={app.privacyPolicyUrl} target="_blank" rel="noreferrer">Privacy policy <ExternalLink size={13}/></a>}</div>}
+    <div className="platform-note"><ShieldCheck size={17} /><span>Check publisher identity, permissions and package source before installing. Android updates must be signed by the same publisher key.</span></div>
+    <div className="details-actions"><button className={`button ${saved ? 'button-saved' : 'button-secondary'}`} type="button" onClick={() => onSave(app.id)}><Bookmark size={16} fill={saved ? 'currentColor' : 'none'} />{saved ? 'Saved to library' : 'Save app'}</button><button className="button button-primary" type="button" onClick={downloadApp} disabled={busy}><Download size={15}/>{busy ? 'Preparing…' : 'Download / Install'}</button></div>
+    {pendingInstall && <div className="v4-install-confirm"><p>Package ready: <strong>{app.name} {pendingInstall.version}</strong></p><a className="button button-secondary" href={pendingInstall.packageUrl} target="_blank" rel="noreferrer">Open package download <ExternalLink size={14}/></a><button className="button button-primary" type="button" onClick={confirmInstall} disabled={busy}>I finished installing</button></div>}
+    {error && <div className="inline-alert alert-error" role="alert">{error}</div>}{notice && <div className="inline-alert alert-success" role="status">{notice}</div>}
+    <section className="details-subsection"><div className="details-subhead"><h3>Version history</h3><span>{versions.length} releases</span></div>{versions.length ? <div className="version-history">{versions.map(version => <article key={version.version_code}><strong>Version {version.version_name}</strong><small>Build {version.version_code} · {version.released_at ? new Date(version.released_at).toLocaleDateString() : 'Release date unavailable'}</small><p>{version.release_notes || 'Maintenance release.'}</p></article>)}</div> : <p className="details-empty-note">No approved release history is available for this listing yet.</p>}</section>
+    <section className="details-subsection"><div className="details-subhead"><h3>Ratings & reviews</h3><span>{reviews.length} published reviews</span></div>{reviews.length ? <div className="details-reviews">{reviews.slice(0, 5).map(review => <article key={review.id}><div><strong>{review.reviewer_name || 'AppVerse user'}</strong><span>{'★'.repeat(Number(review.rating))}{'☆'.repeat(5 - Number(review.rating))}</span></div><p>{review.comment}</p><small>{new Date(review.created_at).toLocaleDateString()}</small></article>)}</div> : <p className="details-empty-note">No published reviews yet. Be the first to review this application.</p>}
+      <form className="details-review-form" onSubmit={submitReview}><label>Write a review<select value={reviewRating} onChange={event => setReviewRating(event.target.value)}><option value="5">5 – Excellent</option><option value="4">4 – Good</option><option value="3">3 – Okay</option><option value="2">2 – Poor</option><option value="1">1 – Bad</option></select></label><label>Your feedback<textarea value={reviewComment} onChange={event => setReviewComment(event.target.value)} minLength={5} maxLength={3000} rows={3} placeholder="Share what worked well or what could improve…" required/></label><button className="button button-dark" type="submit" disabled={busy || reviewComment.trim().length < 5}>Submit review</button><small>Sign in with your AppVerse account. Reviews may be queued for moderation.</small></form>
+    </section>
   </section></div>;
 }
 
@@ -538,6 +620,7 @@ function StudioView({ onPublish, onGenerate, generating, publishing }) {
 export default function App() {
   const installState = usePwaInstall();
   const [user, setUser] = useState(null);
+  const [backendProfile, setBackendProfile] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [apps, setApps] = useState(() => {
     const published = readStorage(STORAGE.published, []);
@@ -568,13 +651,27 @@ export default function App() {
 
   const completeFirebaseSignIn = useCallback((profile) => { setUser(profile); setView('discover'); }, []);
   const completeDemoSignIn = useCallback(() => { const profile = { uid: 'preview-demo-user', name: 'AppVerse Demo User', email: 'demo@appverse.local', provider: 'preview' }; writeStorage(STORAGE.previewSession, profile); setUser(profile); setView('discover'); }, []);
-  const signOut = useCallback(async () => { try { window.localStorage.removeItem(STORAGE.previewSession); } catch {} try { if (auth) await firebaseSignOut(); } catch (error) { console.warn('Firebase sign-out issue:', error); } setUser(null); setFavorites([]); setFavoritesScope(''); setView('discover'); setMobileMenu(false); }, []);
+  const signOut = useCallback(async () => { try { window.localStorage.removeItem(STORAGE.previewSession); } catch {} try { if (auth) await firebaseSignOut(); } catch (error) { console.warn('Firebase sign-out issue:', error); } setUser(null); setBackendProfile(null); setFavorites([]); setFavoritesScope(''); setView('discover'); setMobileMenu(false); }, []);
 
   useEffect(() => {
     if (!firebaseConfigured || !auth) { setUser(readStorage(STORAGE.previewSession, null)); setAuthLoading(false); return undefined; }
     const unsubscribe = firebaseAuthListener((firebaseUser) => {
-      if (firebaseUser) setUser(firebaseUserProfile(firebaseUser));
-      else setUser(readStorage(STORAGE.previewSession, null));
+      if (firebaseUser) {
+        setUser(firebaseUserProfile(firebaseUser));
+        setBackendProfile(null);
+        // Enable after MySQL schema + Firebase Admin credentials have been configured.
+        if (import.meta.env.VITE_SYNC_BACKEND_IDENTITY === 'true') {
+          getCurrentBackendProfile(API_BASE)
+            .then((profile) => setBackendProfile(profile))
+            .catch((error) => {
+              setBackendProfile(null);
+              console.warn('[AppVerse] Backend identity sync is not ready:', error.code || error.message);
+            });
+        }
+      } else {
+        setBackendProfile(null);
+        setUser(readStorage(STORAGE.previewSession, null));
+      }
       setAuthLoading(false);
     });
     return unsubscribe;
@@ -658,7 +755,7 @@ export default function App() {
       .then(response => response.ok ? response.json() : Promise.reject(new Error('API offline')))
       .then(data => { setApiState(data.database === 'mysql' ? 'mysql' : 'demo'); setAssistantMode(data.ai_service === 'connected' ? 'connected' : 'local'); })
       .catch(error => { if (error.name !== 'AbortError') { setApiState('local'); setAssistantMode('local'); } });
-    fetch(api('/api/apps'), { signal: controller.signal })
+    fetch(api('/api/v1/apps'), { signal: controller.signal })
       .then(response => response.ok ? response.json() : Promise.reject(new Error('Catalog unavailable')))
       .then(data => { if (Array.isArray(data.apps) && data.apps.length) setApps(current => { const merged = new Map(current.map(item => [String(item.id), item])); data.apps.map(normalizeApp).forEach(item => merged.set(String(item.id), { ...merged.get(String(item.id)), ...item })); return [...merged.values()]; }); })
       .catch(() => {});
@@ -703,15 +800,16 @@ export default function App() {
     setMessages(current => [...current, { id: userId, role: 'user', content: message }, { id: replyId, role: 'assistant', content: local.reply, sources: local.sources, mode: local.mode }]);
     setAssistantBusy(true);
     try {
+      const history = messages.slice(-12).filter(item => item.role === 'user' || item.role === 'assistant').map(item => ({ role: item.role, content: item.content }));
       const response = await fetch(api('/api/ai/chat'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message }), signal: AbortSignal.timeout(3500)
+        body: JSON.stringify({ message, history }), signal: AbortSignal.timeout(55000)
       });
       if (!response.ok) throw new Error(`AI API returned ${response.status}`);
       const data = await response.json();
       if (data.reply) {
         setMessages(current => current.map(item => item.id === replyId ? { ...item, content: data.reply, sources: data.sources || local.sources, mode: data.mode || 'api-catalog-agent' } : item));
-        if (data.mode === 'agent-rag-llm') setAssistantMode('connected');
+        if (String(data.mode || '').startsWith('gemini-')) setAssistantMode('connected');
       }
     } catch (error) {
       // The local catalog answer is already visible. Offline use remains functional.
@@ -748,11 +846,17 @@ export default function App() {
     } finally { setPublishing(false); }
   };
 
+  const activeRoles = backendProfile?.roles || ['user'];
+  const hasDeveloperRole = activeRoles.includes('developer') || activeRoles.includes('admin');
+  const hasAdminRole = activeRoles.includes('admin');
   const navItems = [
     { id: 'discover', label: 'Discover', icon: Compass },
     { id: 'saved', label: 'Saved apps', icon: Bookmark, count: savedCount },
+    { id: 'updates', label: 'Updates', icon: Download },
     { id: 'assistant', label: 'AI assistant', icon: Sparkles },
-    { id: 'studio', label: 'Developer studio', icon: Code2 }
+    { id: 'studio', label: 'AI listing copilot', icon: Code2 },
+    { id: 'developer', label: hasDeveloperRole ? 'Developer console' : 'Become a developer', icon: Code2 },
+    ...(hasAdminRole ? [{ id: 'admin', label: 'Admin console', icon: ShieldCheck }] : [])
   ];
 
   if (authLoading) return <main className="auth-loading"><BrandMark /><span>Checking your AppVerse account…</span></main>;
@@ -785,6 +889,9 @@ export default function App() {
     {view === 'assistant' && <main className="content-wrap inner-content"><AssistantView key="assistant-view" messages={messages} onSend={sendMessage} assistantBusy={assistantBusy} serverMode={assistantMode} apps={apps} onOpenApp={setSelectedApp}/><Footer onNavigate={navigate}/></main>}
 
     {view === 'studio' && <main className="content-wrap inner-content"><StudioView onPublish={publishApp} onGenerate={generateListing} generating={generating} publishing={publishing}/><Footer onNavigate={navigate}/></main>}
+    {view === 'updates' && <UpdatesCenterView/>}
+    {view === 'developer' && (hasDeveloperRole ? <DeveloperConsoleView/> : <DeveloperAccessView/>)}
+    {view === 'admin' && (hasAdminRole ? <AdminConsoleView/> : <main className="content-wrap inner-content"><EmptyState icon={ShieldCheck} title="Administrator access required" description="This area is only available to approved AppVerse administrators." actionLabel="Return to Discover" onAction={() => navigate('discover')}/></main>)}
 
     {compare.length > 0 && <div className="compare-dock"><div><Layers3 size={17}/><span><strong>{compare.length} / 2 selected</strong><small>{compare.map(item => item.name).join(' vs ')}</small></span></div><button type="button" className="button button-dark" onClick={() => compare.length === 2 ? setCompareOpen(true) : window.alert('Choose one more application to compare.')}>Compare now<ArrowUpRight size={15}/></button><button className="dock-close" type="button" aria-label="Clear comparison" onClick={() => setCompare([])}><X size={16}/></button></div>}
     <AppDetailsModal app={selectedApp} saved={selectedApp ? favorites.includes(selectedApp.id) : false} onSave={toggleSave} onClose={() => setSelectedApp(null)}/>
