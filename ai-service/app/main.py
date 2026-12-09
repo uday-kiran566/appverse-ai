@@ -123,13 +123,31 @@ def tokenize(value: str) -> set[str]:
 
 def infer_agent(message: str) -> dict[str, Any]:
     text = message.lower()
+
+    code_request_phrases = (
+        "write code", "generate code", "generate the code",
+        "source code", "working source", "create code",
+        "write a program", "build a program", "create a program",
+        "coding application", "python calculator",
+        "create a python", "build me a python",
+        "implement", "debug this", "fix this code",
+        "write a game", "build a game",
+    )
+
+    if any(phrase in text for phrase in code_request_phrases):
+        return {"agent": "general_assistant", "tools": ["conversation", "reasoning", "code_generation"]}
+
     if any(word in text for word in ("review sentiment", "sentiment", "spam review", "moderate review")):
         return {"agent": "review_intelligence", "tools": ["sentiment_analysis", "moderation_guidance"]}
     if any(word in text for word in ("forecast", "predict", "six month", "6 month", "downloads trend", "revenue trend")):
         return {"agent": "developer_insights", "tools": ["historical_metrics", "trend_projection"]}
     if any(word in text for word in ("compare", "versus", " vs ", "difference")):
         return {"agent": "app_comparison", "tools": ["catalog_retrieval", "feature_comparison"]}
-    if any(word in text for word in ("recommend", "suggest", "find an app", "looking for", "best app", "app for", "game", "games", "application", "marketplace", "productivity app", "design app")):
+    if any(word in text for word in (
+        "recommend", "suggest", "find an app", "find an application",
+        "looking for", "best app", "app for", "game", "games",
+        "marketplace", "productivity app", "design app"
+    )):
         return {"agent": "app_discovery", "tools": ["catalog_retrieval", "relevance_ranking"]}
     if any(word in text for word in ("publish", "release", "version", "developer dashboard", "my apps")):
         return {"agent": "developer_copilot", "tools": ["platform_knowledge_retrieval", "workflow_guidance"]}
@@ -253,15 +271,38 @@ async def retrieve_documents_semantic(question: str, apps: list[dict[str, Any]] 
 def call_gemini_endpoint(endpoint: str, request_body: dict[str, Any], timeout: int = 45) -> dict[str, Any]:
     if not GEMINI_API_KEY:
         raise RuntimeError("GEMINI_API_KEY is not configured.")
+
     url = f"https://generativelanguage.googleapis.com/v1beta/{endpoint.lstrip('/')}"
     data = json.dumps(request_body).encode("utf-8")
-    request = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY}, method="POST")
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")[:1200]
-        raise RuntimeError(f"Gemini API returned HTTP {exc.code}: {detail}") from exc
+
+    for attempt in range(3):
+        request = urllib.request.Request(
+            url,
+            data=data,
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": GEMINI_API_KEY,
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")[:1200]
+            if exc.code in (429, 500, 502, 503, 504) and attempt < 2:
+                import time
+                time.sleep(2 ** attempt)
+                continue
+            raise RuntimeError(f"Gemini API returned HTTP {exc.code}: {detail}") from exc
+        except (urllib.error.URLError, TimeoutError):
+            if attempt >= 2:
+                raise
+            import time
+            time.sleep(2 ** attempt)
+
+    raise RuntimeError("Gemini API request failed after retries.")
+
 
 
 def extract_text(response: dict[str, Any]) -> str:
