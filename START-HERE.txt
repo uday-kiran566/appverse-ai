@@ -1,0 +1,49 @@
+APPVERSE AI v4.0.1 — COMPLETE PROJECT QUICK START (WINDOWS / VS CODE)
+
+PRODUCT
+- Play Store-inspired application marketplace.
+- USER / DEVELOPER / ADMIN roles.
+- App publishing, version/release approval, ratings/reviews, download tracking.
+- Developer analytics and six-month trend forecast.
+- Admin moderation and AI knowledge ingestion.
+- Gemini AI assistant + specialist routing + RAG (Gemini key configured server-side).
+
+LOCAL SETUP
+1. Extract ZIP and open the folder containing the root package.json in VS Code.
+2. client/.env is prefilled with your AppVerse Firebase Web config and ignored by Git. Keep it; do not replace it with an old copy.
+3. Run npm run setup:local to create server/.env and ai-service/.env from safe example templates.
+4. Run npm install.
+5. Run npm test and npm run test:python.
+6. Run npm run dev. Open http://localhost:5173. This starts React + Express with demo catalogue fallback.
+
+FULL MARKETPLACE BACKEND
+- Install MySQL 8+ and create appverse_ai.
+- Run SQL in order, once each: server/db/schema.sql, server/db/migrations/001_identity_rbac.sql, server/db/migrations/002_marketplace_ai.sql.
+- Set MYSQL_* and FIREBASE_PROJECT_ID in server/.env.
+- Create a Firebase Admin service account and store it privately at server/secrets/firebase-admin.json.
+- Set GOOGLE_APPLICATION_CREDENTIALS=./server/secrets/firebase-admin.json in server/.env.
+- Set VITE_SYNC_BACKEND_IDENTITY=true in client/.env only after MySQL and Firebase Admin are configured.
+- Sign in once, then bootstrap the first administrator: npm run admin:promote -- your-email@example.com
+
+GEMINI AI / RAG
+- Set GEMINI_API_KEY only in ai-service/.env. Never use a VITE_ variable or commit it to GitHub.
+- Defaults: GEMINI_MODEL=gemini-3.8-flash and GEMINI_EMBEDDING_MODEL=gemini-embedding-2.
+- Create Python venv: python -m venv ai-service/.venv
+- Activate: .\ai-service\.venv\Scripts\Activate.ps1
+- Install: python -m pip install -r ai-service/requirements.txt
+- Set AI_SERVICE_URL=http://127.0.0.1:8000 in server/.env.
+- Run all services: npm run dev:all (Express 5000, Vite 5173, FastAPI 8000).
+
+QUALITY CHECKS
+- npm test
+- npm run test:python
+- npm run test:all
+- npm run build
+
+IMPORTANT
+- Without MySQL/Firebase Admin, public catalogue and frontend preview work; protected developer/admin workflows require setup.
+- Without GEMINI_API_KEY, the assistant uses clearly labelled local/catalog fallback; general Gemini chat is not enabled.
+- App package binaries are hosted on your own trusted HTTPS object storage; AppVerse stores package URLs and release metadata. Installation is always user-confirmed.
+- Paid checkout/payouts and a native Android APK/AAB build are not included. The PWA is installable on supported browsers.
+- Do not commit client/.env, server/.env, ai-service/.env, server/secrets or any service-account/Gemini secret.
+- See README.md for complete setup, tests, deployment and known production requirements.
