@@ -1,4 +1,4 @@
-const path = require('node:path');
+﻿const path = require('node:path');
 require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 require('dotenv').config();
 const express = require('express');
@@ -30,6 +30,7 @@ app.use((_req, res, next) => {
 
 let pool = null;
 let databaseReady = false;
+let databasePromise = null;
 let runtimeApps = [...catalog];
 let runtimeReviews = [];
 
@@ -39,6 +40,19 @@ const requireFirebaseAuth = createRequireFirebaseAuth({
   syncIdentity: syncFirebaseIdentity
 });
 
+async function ensureDatabase() {
+  if (!databasePromise) databasePromise = connectDatabase();
+  await databasePromise;
+}
+
+app.use(async (_req, _res, next) => {
+  try {
+    await ensureDatabase();
+    next();
+  } catch (error) {
+    next(error);
+  }
+});
 // Protected identity, role and admin/developer foundation APIs.
 app.use('/api/v1', createIdentityRouter({ requireFirebaseAuth, getPool: () => pool }));
 app.use('/api/v1', createMarketplaceRouter({ requireFirebaseAuth, getPool: () => pool, askAI: askPythonService }));
@@ -48,7 +62,7 @@ function mapDbApp(row) {
     id: String(row.public_id || row.id), name: row.name,
     developer: row.developer_name || 'Independent developer', category: row.category_name || 'Productivity',
     description: row.description, rating: Number(row.rating || 0), downloads: Number(row.download_count || 0).toLocaleString('en-US'),
-    price: row.price_type || 'Free', badge: row.badge || '', icon: row.icon_text || '✦', color: row.icon_color || 'lavender',
+    price: row.price_type || 'Free', badge: row.badge || '', icon: row.icon_text || 'âœ¦', color: row.icon_color || 'lavender',
     tags: row.tags ? String(row.tags).split(',').filter(Boolean) : [], platform: row.platforms || 'Web'
   };
 }
@@ -210,9 +224,10 @@ app.use((error, _req, res, _next) => {
 });
 
 if (require.main === module) {
-  connectDatabase().finally(() => {
+  ensureDatabase().finally(() => {
     app.listen(PORT, () => console.log(`[AppVerse] API running at http://localhost:${PORT}`));
   });
 }
 
 module.exports = { app, catalog, retrieveCatalog, localChatReply, localListingDraft, filterCatalog };
+
